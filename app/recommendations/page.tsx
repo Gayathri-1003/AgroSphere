@@ -47,7 +47,8 @@ export default function RecommendationsPage() {
     const acresStr = searchParams.get("acres") || undefined
     const acres = acresStr ? Number(acresStr) : undefined
     const lang = searchParams.get("lang") === "te" ? "te" : "en"
-    return { season, soilFertility, lastCrop, acres, lang }
+    const soilType = searchParams.get("soilType") || undefined
+    return { season, soilFertility, lastCrop, acres, lang, soilType }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams.toString()])
 

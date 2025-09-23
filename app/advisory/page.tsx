@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge"
 import { Upload, ArrowLeft, ArrowRight, Sprout } from "lucide-react"
 import Link from "next/link"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 
 export default function AdvisoryPage() {
   const [currentStep, setCurrentStep] = useState(1)
@@ -24,7 +25,16 @@ export default function AdvisoryPage() {
     lastFarmingYear: "",
     farmingSeason: "",
     language: "english",
+    soilType: "",
+    otherSoilType: "",
   })
+
+  const [imageIsField, setImageIsField] = useState<"" | "yes" | "no">("")
+  const [imageIsFieldAuto, setImageIsFieldAuto] = useState<"" | "yes" | "no">("") // Added auto-detection state
+  const [imageError, setImageError] = useState<string>("")
+  const [imagePreview, setImagePreview] = useState<string | null>(null)
+  const [imageAnalyzing, setImageAnalyzing] = useState(false)
+  const [imageAnalysisInfo, setImageAnalysisInfo] = useState<{ greenRatio: number; brownRatio: number } | null>(null)
 
   const acreOptions = [
     { value: "0.5", label: "0.5 acres" },
@@ -72,7 +82,37 @@ export default function AdvisoryPage() {
     { value: "zaid", label: "Zaid (Summer) / జైద్ (వేసవి)" },
   ]
 
+  const soilTypeOptions = [
+    { value: "black", label: "Black Cotton / నల్ల మట్టి" },
+    { value: "red", label: "Red Soil / ఎర్రమట్టి" },
+    { value: "alluvial", label: "Alluvial / గడ్డ మట్టి" },
+    { value: "laterite", label: "Laterite / లేటరైట్" },
+    { value: "loam", label: "Loam / లోమ్" },
+    { value: "clay-loam", label: "Clay Loam / మట్టి-లోమ్" },
+    { value: "sandy-loam", label: "Sandy Loam / ఇసుక-లోమ్" },
+    { value: "saline", label: "Saline / ఉప్పుగల" },
+    { value: "alkaline", label: "Alkaline / క్షారమయిన" },
+    { value: "other", label: "Other / ఇతర" },
+  ]
+
   const handleNext = () => {
+    if (currentStep === 1) {
+      if (imageAnalyzing) {
+        setImageError(
+          formData.language === "telugu" ? currentContent.step1.imageAnalyzing : currentContent.step1.imageAnalyzing,
+        )
+        return
+      }
+      if (formData.fieldImage && imageIsFieldAuto !== "yes") {
+        setImageError(
+          formData.language === "telugu"
+            ? currentContent.step1.imageAutoNotField
+            : currentContent.step1.imageAutoNotField,
+        )
+        return
+      }
+      // Note: If no image uploaded, allow proceeding without error
+    }
     if (currentStep < 4) {
       setCurrentStep(currentStep + 1)
     }
@@ -86,9 +126,74 @@ export default function AdvisoryPage() {
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (file) {
-      setFormData({ ...formData, fieldImage: file })
+    if (!file) {
+      setFormData({ ...formData, fieldImage: null })
+      setImagePreview(null)
+      setImageIsField("")
+      setImageIsFieldAuto("")
+      setImageError("")
+      setImageAnalyzing(false)
+      setImageAnalysisInfo(null)
+      return
     }
+
+    // Basic type check
+    if (!file.type.startsWith("image/")) {
+      setFormData({ ...formData, fieldImage: null })
+      setImagePreview(null)
+      setImageIsField("")
+      setImageIsFieldAuto("")
+      setImageAnalyzing(false)
+      setImageAnalysisInfo(null)
+      setImageError(
+        formData.language === "telugu"
+          ? "చెల్లని ఫైల్. దయచేసి చిత్రం ఫైల్‌ను అప్‌లోడ్ చేయండి."
+          : "Invalid file. Please upload an image file.",
+      )
+      return
+    }
+
+    // Simple size check
+    if (file.size < 100 * 1024) {
+      setFormData({ ...formData, fieldImage: null })
+      setImagePreview(null)
+      setImageIsField("")
+      setImageIsFieldAuto("")
+      setImageAnalyzing(false)
+      setImageAnalysisInfo(null)
+      setImageError(
+        formData.language === "telugu"
+          ? "చిత్రం చాలా చిన్నదిగా ఉంది. దయచేసి స్పష్టమైన పొలం చిత్రాన్ని అప్‌లోడ్ చేయండి."
+          : "The image seems too small. Please upload a clear field image.",
+      )
+      return
+    }
+
+    const objectUrl = URL.createObjectURL(file)
+    setFormData({ ...formData, fieldImage: file })
+    setImagePreview(objectUrl)
+    setImageIsField("") // will be set after analysis
+    setImageIsFieldAuto("") // Reset auto-detection state
+    setImageError("")
+    setImageAnalysisInfo(null)
+    setImageAnalyzing(true)
+
+    // Kick off automatic detection
+    analyzeImageAsField(objectUrl).then((res) => {
+      setImageAnalyzing(false)
+      setImageAnalysisInfo({ greenRatio: res.greenRatio, brownRatio: res.brownRatio })
+      setImageIsFieldAuto(res.isLikelyField ? "yes" : "no") // Set auto-detection state
+      setImageIsField(res.isLikelyField ? "yes" : "no") // Set manual state based on auto-detection
+      if (!res.isLikelyField) {
+        setImageError(
+          formData.language === "telugu"
+            ? currentContent.step1.imageAutoNotField
+            : currentContent.step1.imageAutoNotField,
+        )
+      } else {
+        setImageError("")
+      }
+    })
   }
 
   const content = {
@@ -103,11 +208,22 @@ export default function AdvisoryPage() {
         customAcresPlaceholder: "Enter the number of acres",
         imageLabel: "Upload Field Picture",
         imageText: "Click to upload or drag and drop your field image",
+        imageConfirmLabel: "Is this a field image?",
+        imageConfirmPlaceholder: "Select an option",
+        imageConfirmYes: "Yes",
+        imageConfirmNo: "No",
+        imageWrongMessage: "Please upload the correct field image.",
+        imageAnalyzing: "Analyzing image…",
+        imageAutoNotField: "The picture you uploaded is not a field image. Please upload the correct field image.",
       },
       step2: {
         title: "Soil Information",
         fertilityLabel: "Soil Fertility Level",
         fertilityPlaceholder: "Select your soil fertility level", // Updated placeholder
+        soilTypeLabel: "Soil Type",
+        soilTypePlaceholder: "Select your soil type",
+        otherSoilTypeLabel: "Please specify the soil type",
+        otherSoilTypePlaceholder: "Enter soil type",
       },
       step3: {
         title: "Crop History & Season",
@@ -142,11 +258,22 @@ export default function AdvisoryPage() {
         customAcresPlaceholder: "ఎకరాల సంఖ్య నమోదు చేయండి",
         imageLabel: "పొలం చిత్రం అప్‌లోడ్ చేయండి",
         imageText: "అప్‌లోడ్ చేయడానికి క్లిక్ చేయండి లేదా మీ పొలం చిత్రాన్ని లాగి వదలండి",
+        imageConfirmLabel: "ఇది పొలం చిత్రమా?",
+        imageConfirmPlaceholder: "ఒక ఎంపికను ఎంచుకోండి",
+        imageConfirmYes: "అవును",
+        imageConfirmNo: "కాదు",
+        imageWrongMessage: "దయచేసి సరైన పొలం చిత్రాన్ని అప్‌లోడ్ చేయండి.",
+        imageAnalyzing: "చిత్రాన్ని విశ్లేషిస్తున్నాం…",
+        imageAutoNotField: "మీరు అప్‌లోడ్ చేసిన చిత్రం పొలం చిత్రం కాదు. దయచేసి సరైన పొలం చిత్రాన్ని అప్‌లోడ్ చేయండి.",
       },
       step2: {
         title: "మట్టి సమాచారం",
         fertilityLabel: "మట్టి సారవంతత స్థాయి",
         fertilityPlaceholder: "మీ మట్టి సారవంతత స్థాయి ఎంచుకోండి", // Updated Telugu placeholder
+        soilTypeLabel: "మట్టి రకం",
+        soilTypePlaceholder: "మీ మట్టి రకం ఎంచుకోండి",
+        otherSoilTypeLabel: "దయచేసి మట్టి రకం పేరు పేర్కొనండి",
+        otherSoilTypePlaceholder: "మట్టి రకం నమోదు చేయండి",
       },
       step3: {
         title: "పంట చరిత్ర & కాలం",
@@ -173,6 +300,52 @@ export default function AdvisoryPage() {
   }
 
   const currentContent = content[formData.language as keyof typeof content]
+
+  async function analyzeImageAsField(
+    src: string,
+  ): Promise<{ isLikelyField: boolean; greenRatio: number; brownRatio: number }> {
+    return new Promise((resolve) => {
+      const img = new Image()
+      img.crossOrigin = "anonymous" // required to safely draw onto canvas
+      img.onload = () => {
+        const maxDim = 192
+        const scale = Math.min(maxDim / img.width, maxDim / img.height, 1)
+        const w = Math.max(1, Math.floor(img.width * scale))
+        const h = Math.max(1, Math.floor(img.height * scale))
+        const canvas = document.createElement("canvas")
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext("2d")
+        if (!ctx) {
+          resolve({ isLikelyField: true, greenRatio: 0, brownRatio: 0 })
+          return
+        }
+        ctx.drawImage(img, 0, 0, w, h)
+        const { data } = ctx.getImageData(0, 0, w, h)
+        let greenish = 0
+        let brownish = 0
+        const total = w * h
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i]
+          const g = data[i + 1]
+          const b = data[i + 2]
+          // heuristic: green vegetation
+          const isGreen = g > r + 15 && g > b + 15 && g > 80
+          // heuristic: dry farmland soil (brown)
+          const isBrown = r > 80 && g > 50 && b < 90 && r / Math.max(1, g) < 1.8
+          if (isGreen) greenish++
+          else if (isBrown) brownish++
+        }
+        const greenRatio = greenish / total
+        const brownRatio = brownish / total
+        // If combined vegetation/soil signal is low, likely not a field
+        const isLikelyField = greenRatio + brownRatio > 0.22
+        resolve({ isLikelyField, greenRatio, brownRatio })
+      }
+      img.onerror = () => resolve({ isLikelyField: true, greenRatio: 0, brownRatio: 0 })
+      img.src = src
+    })
+  }
 
   return (
     <div className="min-h-screen bg-background">
@@ -286,8 +459,39 @@ export default function AdvisoryPage() {
                     <Upload className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
                     <p className="text-muted-foreground mb-4">{currentContent.step1.imageText}</p>
                     <Input type="file" accept="image/*" onChange={handleFileUpload} className="max-w-xs mx-auto" />
-                    {formData.fieldImage && (
-                      <p className="text-sm text-primary mt-2">File selected: {formData.fieldImage.name}</p>
+                    {imageError && (
+                      <p className="text-destructive text-sm mt-2" role="alert">
+                        {imageError}
+                      </p>
+                    )}
+                    {formData.fieldImage && imagePreview && (
+                      <div className="mt-4 space-y-3">
+                        <img
+                          src={imagePreview || "/placeholder.svg"}
+                          alt="Uploaded field preview"
+                          className="mx-auto h-40 w-auto rounded-md border border-border object-cover"
+                        />
+                        {imageAnalyzing && (
+                          <p className="text-sm text-muted-foreground">{currentContent.step1.imageAnalyzing}</p>
+                        )}
+                        {!imageAnalyzing && imageIsFieldAuto === "no" && (
+                          <Alert variant="destructive" className="mt-2">
+                            <AlertTitle>{currentContent.step1.imageAutoNotField}</AlertTitle>
+                            {imageAnalysisInfo && (
+                              <AlertDescription className="text-xs">
+                                {`Green: ${(imageAnalysisInfo.greenRatio * 100).toFixed(0)}%, Soil: ${(imageAnalysisInfo.brownRatio * 100).toFixed(0)}%`}
+                              </AlertDescription>
+                            )}
+                          </Alert>
+                        )}
+                        {!imageAnalyzing && imageAnalysisInfo && (
+                          <p className="text-xs text-muted-foreground">
+                            {/* Optional debug insight for users; harmless and informative */}
+                            {`Green: ${(imageAnalysisInfo.greenRatio * 100).toFixed(0)}%, Soil: ${(imageAnalysisInfo.brownRatio * 100).toFixed(0)}%`}
+                          </p>
+                        )}
+                        <p className="text-sm text-primary">{`File selected: ${formData.fieldImage.name}`}</p>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -319,6 +523,43 @@ export default function AdvisoryPage() {
                     </SelectContent>
                   </Select>
                 </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="soilType">{currentContent.step2.soilTypeLabel}</Label>
+                  <Select
+                    value={formData.soilType}
+                    onValueChange={(value) =>
+                      setFormData({
+                        ...formData,
+                        soilType: value,
+                        otherSoilType: value === "other" ? formData.otherSoilType : "",
+                      })
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder={currentContent.step2.soilTypePlaceholder} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {soilTypeOptions.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {formData.soilType === "other" && (
+                  <div className="space-y-2">
+                    <Label htmlFor="otherSoilType">{currentContent.step2.otherSoilTypeLabel}</Label>
+                    <Input
+                      id="otherSoilType"
+                      placeholder={currentContent.step2.otherSoilTypePlaceholder}
+                      value={formData.otherSoilType}
+                      onChange={(e) => setFormData({ ...formData, otherSoilType: e.target.value })}
+                    />
+                  </div>
+                )}
               </>
             )}
 
@@ -415,10 +656,22 @@ export default function AdvisoryPage() {
                     <span className="font-medium">Field Image:</span>{" "}
                     {formData.fieldImage ? "Uploaded" : "Not uploaded"}
                   </div>
+                  {formData.fieldImage && (
+                    <div>
+                      <span className="font-medium">Image Confirmed (Field):</span>{" "}
+                      {imageIsField === "yes" ? "Yes" : imageIsField === "no" ? "No" : "Not confirmed"}
+                    </div>
+                  )}
                   <div>
                     <span className="font-medium">Soil Fertility:</span>{" "}
                     {soilFertilityOptions.find((fertility) => fertility.value === formData.soilFertility)?.label ||
                       "Not provided"}
+                  </div>
+                  <div>
+                    <span className="font-medium">Soil Type:</span>{" "}
+                    {formData.soilType === "other"
+                      ? formData.otherSoilType || "Not specified"
+                      : soilTypeOptions.find((s) => s.value === formData.soilType)?.label || "Not provided"}
                   </div>
                   <div>
                     <span className="font-medium">Last Crop:</span>{" "}
@@ -447,7 +700,10 @@ export default function AdvisoryPage() {
           </Button>
 
           {currentStep < 4 ? (
-            <Button onClick={handleNext}>
+            <Button
+              onClick={handleNext}
+              disabled={currentStep === 1 && (imageAnalyzing || (formData.fieldImage && imageIsFieldAuto !== "yes"))}
+            >
               {currentContent.buttons.next}
               <ArrowRight className="w-4 h-4 ml-2" />
             </Button>
@@ -459,12 +715,15 @@ export default function AdvisoryPage() {
                 const last = formData.lastCrop === "other" ? (formData.otherCrop || "").trim() : formData.lastCrop || ""
                 const acres = formData.acres === "other" ? formData.customAcres || "" : formData.acres || ""
                 const lang = formData.language === "telugu" ? "te" : "en"
+                const soilType =
+                  formData.soilType === "other" ? (formData.otherSoilType || "").trim() : formData.soilType || ""
                 const params = new URLSearchParams({
                   season,
                   soilFertility: soil,
                   lastCrop: last,
                   acres,
                   lang,
+                  soilType,
                 })
                 return (
                   <Link href={`/recommendations?${params.toString()}`}>

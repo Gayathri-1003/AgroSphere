@@ -7,6 +7,7 @@ export interface AdvisoryInput {
   soilFertility: Fertility
   acres?: number
   lang?: "en" | "te"
+  soilType?: string // normalized key (e.g., "black", "red", "alluvial", "laterite", "loam", "clay-loam", "sandy-loam", "saline", "alkaline")
 }
 
 type CropKey =
@@ -113,6 +114,45 @@ function normalizeCropKey(raw?: string): CropKey | undefined {
   return map[s]
 }
 
+type SoilKey = "black" | "red" | "alluvial" | "laterite" | "loam" | "clay-loam" | "sandy-loam" | "saline" | "alkaline"
+
+function normalizeSoilType(raw?: string): SoilKey | undefined {
+  if (!raw) return undefined
+  const s = raw.toLowerCase().trim().replace(/\s+/g, " ")
+  if (/(black|regur)/.test(s)) return "black"
+  if (/red/.test(s)) return "red"
+  if (/alluvial|silt/.test(s)) return "alluvial"
+  if (/laterite/.test(s)) return "laterite"
+  if (/(clay\s*loam|loamy\s*clay)/.test(s)) return "clay-loam"
+  if (/(sandy\s*loam)/.test(s)) return "sandy-loam"
+  if (/loam/.test(s)) return "loam"
+  if (/saline|salt/.test(s)) return "saline"
+  if (/alkaline|sodic/.test(s)) return "alkaline"
+  return undefined
+}
+
+const cropSoilPreferences: Record<CropKey, { preferred: SoilKey[]; avoid?: SoilKey[] }> = {
+  rice: { preferred: ["clay-loam", "alluvial", "loam"], avoid: ["sandy-loam", "saline", "alkaline"] },
+  wheat: { preferred: ["loam", "clay-loam", "alluvial"], avoid: ["sandy-loam", "saline"] },
+  maize: { preferred: ["loam", "alluvial", "clay-loam"], avoid: ["saline", "alkaline"] },
+  sorghum: { preferred: ["red", "sandy-loam", "loam"] },
+  bajra: { preferred: ["sandy-loam", "red", "loam"] },
+  cotton: { preferred: ["black", "clay-loam"], avoid: ["saline", "alkaline"] },
+  soybean: { preferred: ["loam", "clay-loam", "black"], avoid: ["sandy-loam"] },
+  groundnut: { preferred: ["sandy-loam", "red", "loam"], avoid: ["clay-loam"] },
+  mustard: { preferred: ["loam", "alluvial", "clay-loam"] },
+  chickpea: { preferred: ["loam", "clay-loam"] },
+  lentil: { preferred: ["loam", "alluvial"] },
+  barley: { preferred: ["loam", "alluvial"] },
+  pea: { preferred: ["loam", "clay-loam"] },
+  pigeonPea: { preferred: ["black", "clay-loam", "loam"] },
+  greenGram: { preferred: ["sandy-loam", "loam", "red"] },
+  cucumber: { preferred: ["sandy-loam", "loam"] },
+  watermelon: { preferred: ["sandy-loam", "loam"] },
+  pumpkin: { preferred: ["sandy-loam", "loam"] },
+  fodderMaize: { preferred: ["loam", "alluvial"] },
+}
+
 export interface Recommendation {
   crop: CropKey
   score: number
@@ -176,6 +216,7 @@ export function computeRecommendations(input: AdvisoryInput): AdvisoryResult {
   const last = normalizeCropKey(input.lastCrop)
   const allowedDemands = fertilityAllowance[input.soilFertility]
   const candidates = seasonCrops[input.season]
+  const soil = normalizeSoilType(input.soilType)
 
   const scored: Recommendation[] = candidates.map((crop) => {
     const meta = cropCatalog[crop]
@@ -216,6 +257,22 @@ export function computeRecommendations(input: AdvisoryInput): AdvisoryResult {
       }
     }
 
+    let soilFactor = 1
+    if (soil) {
+      const pref = cropSoilPreferences[crop]
+      if (pref.preferred.includes(soil)) {
+        score += 1
+        soilFactor *= 1.05
+        reasonsEn.push("Good match for your soil type.")
+        reasonsTe.push("మీ మట్టి రకానికి అనుకూలం.")
+      } else if (pref.avoid?.includes(soil)) {
+        score -= 1
+        soilFactor *= 0.95
+        reasonsEn.push("Less suitable for your soil type.")
+        reasonsTe.push("మీ మట్టి రకానికి తక్కువగా సరిపోతుంది.")
+      }
+    }
+
     // Farm size nuance
     if (typeof input.acres === "number") {
       if (
@@ -237,7 +294,7 @@ export function computeRecommendations(input: AdvisoryInput): AdvisoryResult {
             : input.soilFertility === "high"
               ? 1.1
               : 1.15
-    const expectedYieldQPerAcre = Math.max(0, Math.round(base * fertFactor * rotationFactor))
+    const expectedYieldQPerAcre = Math.max(0, Math.round(base * fertFactor * rotationFactor * soilFactor))
     const expectedProfitRsPerAcre = Math.max(0, Math.round(expectedYieldQPerAcre * pricePerQ[crop]))
 
     return {
@@ -263,7 +320,7 @@ export function computeRecommendations(input: AdvisoryInput): AdvisoryResult {
           te: [
             "భారీ వర్షాలకు క్షేత్రంలో నీటి పారుదల సక్రమంగా ఉండేలా చూడండి.",
             "కాలం మొదట్లో కీటకాలు/రోగాల నివారణకు విత్తన శుద్ధి చేయండి.",
-            "మాన్సూన్ ప్రారంభాన్ని బట్టి సమయానికి విత్తనాలు విత్తండి (జూన్–జూలై).",
+            "మాన్సూన్ ప్రారంభాన్ని బట్టి సమయానికి విత్తండి (జూన్–జూలై).",
           ],
         }
       : input.season === "rabi"
