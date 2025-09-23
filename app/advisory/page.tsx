@@ -453,10 +453,26 @@ export default function AdvisoryPage() {
             </Button>
           ) : (
             <Button asChild>
-              <Link href="/recommendations">
-                {currentContent.buttons.submit}
-                <ArrowRight className="w-4 h-4 ml-2" />
-              </Link>
+              {(() => {
+                const season = formData.farmingSeason || ""
+                const soil = formData.soilFertility || ""
+                const last = formData.lastCrop === "other" ? (formData.otherCrop || "").trim() : formData.lastCrop || ""
+                const acres = formData.acres === "other" ? formData.customAcres || "" : formData.acres || ""
+                const lang = formData.language === "telugu" ? "te" : "en"
+                const params = new URLSearchParams({
+                  season,
+                  soilFertility: soil,
+                  lastCrop: last,
+                  acres,
+                  lang,
+                })
+                return (
+                  <Link href={`/recommendations?${params.toString()}`}>
+                    {currentContent.buttons.submit}
+                    <ArrowRight className="w-4 h-4 ml-2" />
+                  </Link>
+                )
+              })()}
             </Button>
           )}
         </div>

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -8,6 +8,16 @@ import { Progress } from "@/components/ui/progress"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { useToast } from "@/hooks/use-toast"
+import { useSearchParams } from "next/navigation"
+import {
+  computeRecommendations,
+  prettyCropName,
+  type AdvisoryInput,
+  type Season,
+  type Fertility,
+  formatYield,
+  formatCurrency,
+} from "@/lib/recommendations"
 import {
   Sprout,
   ArrowLeft,
@@ -24,25 +34,111 @@ import {
 import Link from "next/link"
 
 export default function RecommendationsPage() {
-  const [language, setLanguage] = useState("english")
-  const [loading, setLoading] = useState(true)
+  const searchParams = useSearchParams()
+  const initialLang = (searchParams.get("lang") === "te" ? "telugu" : "english") as "english" | "telugu"
+  const [language, setLanguage] = useState<"english" | "telugu">(initialLang)
   const [isDownloading, setIsDownloading] = useState(false)
   const { toast } = useToast()
 
-  useEffect(() => {
-    // Simulate API call for recommendations
-    const timer = setTimeout(() => {
-      setLoading(false)
-    }, 2000)
-    return () => clearTimeout(timer)
-  }, [])
+  const input = useMemo<AdvisoryInput>(() => {
+    const season = (searchParams.get("season") || "rabi") as Season
+    const soilFertility = (searchParams.get("soilFertility") || "medium") as Fertility
+    const lastCrop = searchParams.get("lastCrop") || undefined
+    const acresStr = searchParams.get("acres") || undefined
+    const acres = acresStr ? Number(acresStr) : undefined
+    const lang = searchParams.get("lang") === "te" ? "te" : "en"
+    return { season, soilFertility, lastCrop, acres, lang }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams.toString()])
+
+  const result = useMemo(() => computeRecommendations(input), [input])
+
+  const content = useMemo(() => {
+    const isEn = language === "english"
+    const langKey = isEn ? "en" : "te"
+    const seasonLabel = isEn
+      ? input.season === "kharif"
+        ? "Kharif Season"
+        : input.season === "rabi"
+          ? "Rabi Season"
+          : "Zaid Season"
+      : input.season === "kharif"
+        ? "ఖరీఫ్ సీజన్"
+        : input.season === "rabi"
+          ? "రబీ సీజన్"
+          : "జైద్ సీజన్"
+
+    const toPercent = (score: number) => {
+      const pct = Math.round((Math.max(0, Math.min(8, score)) / 8) * 100)
+      return Math.max(0, Math.min(100, pct))
+    }
+
+    const localizedCrops = result.top.map((r) => ({
+      name: prettyCropName(r.crop, langKey as "en" | "te"),
+      yield: formatYield(r.expectedYieldQPerAcre, langKey as "en" | "te"),
+      profit: (formatCurrency(r.expectedProfitRsPerAcre, langKey as "en" | "te") +
+        (isEn ? " per acre" : " ప్రతి ఎకరానికి")) as string,
+      season: seasonLabel,
+      suitability: toPercent(r.score),
+      reasons: r.reasons[langKey as "en" | "te"],
+    }))
+
+    return {
+      title: isEn ? "Your Crop Recommendations" : "మీ పంట సిఫార్సులు",
+      subtitle: isEn ? "Based on your farm analysis" : "మీ వ్యవసాయ విశ్లేషణ ఆధారంగా",
+      loading: isEn ? "Analyzing your farm data..." : "మీ వ్యవసాయ డేటాను విశ్లేషిస్తున్నాము...",
+      tabs: {
+        recommendations: isEn ? "Recommendations" : "సిఫార్సులు",
+        weather: isEn ? "Weather Insights" : "వాతావరణ సమాచారం",
+        precautions: isEn ? "Precautions" : "జాగ్రత్తలు",
+      },
+      recommendations: {
+        title: isEn ? "Recommended Crops" : "సిఫార్సు చేయబడిన పంటలు",
+        subtitle: isEn ? "Best crops for your current conditions" : "మీ ప్రస్తుత పరిస్థితులకు అనువైన పంటలు",
+        crops: localizedCrops,
+      },
+      weather: {
+        title: isEn ? "Weather Forecast" : "వాతావరణ అంచనా",
+        subtitle: isEn ? "Next 15 days outlook" : "తదుపరి 15 రోజుల దృక్పథం",
+        temperature: isEn ? "—" : "—",
+        rainfall: isEn ? "—" : "—",
+        humidity: isEn ? "—" : "—",
+        conditions: isEn ? "Favorable for planting" : "నాటడానికి అనుకూలం",
+      },
+      precautions: {
+        title: isEn ? "Important Precautions" : "ముఖ్యమైన జాగ్రత్తలు",
+        items: [
+          {
+            type: "info",
+            title: isEn ? "Rotation Advice" : "పంటల మార్పిడి సలహా",
+            description: (isEn ? result.seasonAdvice.en[0] : result.seasonAdvice.te[0]) || "",
+          },
+          {
+            type: "success",
+            title: isEn ? "Soil Nutrition" : "మట్టి పోషణ",
+            description: (isEn ? result.soilAdvice.en[0] : result.soilAdvice.te[0]) || "",
+          },
+          {
+            type: "warning",
+            title: isEn ? "General Tip" : "సాధారణ సూచన",
+            description: (isEn ? result.seasonAdvice.en[1] : result.seasonAdvice.te[1]) || "",
+          },
+        ],
+      },
+      buttons: {
+        newAnalysis: isEn ? "New Analysis" : "కొత్త విశ్లేషణ",
+        backHome: isEn ? "Back to Home" : "హోమ్‌కు తిరిగి",
+        downloadReport: isEn ? "Download Report" : "రిపోర్ట్ డౌన్‌లోడ్",
+      },
+    }
+  }, [language, input, result])
+
+  const currentContent = content
 
   const downloadReport = async () => {
     setIsDownloading(true)
 
     try {
-      const currentContent = content[language as keyof typeof content]
-
       toast({
         title: language === "english" ? "Generating Report..." : "రిపోర్ట్ తయారు చేస్తున్నాము...",
         description:
@@ -98,21 +194,17 @@ Report by: Team Agrosphere Smart Crop Advisory System
         type: "text/plain;charset=utf-8",
       })
 
-      // Create download URL
       const url = URL.createObjectURL(blob)
 
-      // Create temporary download link
       const downloadLink = document.createElement("a")
       downloadLink.href = url
       downloadLink.download = `Crop_Advisory_Report_${new Date().toISOString().split("T")[0]}.txt`
       downloadLink.style.display = "none"
 
-      // Add to DOM, click, and remove
       document.body.appendChild(downloadLink)
       downloadLink.click()
       document.body.removeChild(downloadLink)
 
-      // Clean up the URL
       setTimeout(() => {
         URL.revokeObjectURL(url)
       }, 100)
@@ -140,173 +232,14 @@ Report by: Team Agrosphere Smart Crop Advisory System
     }
   }
 
-  const content = {
-    english: {
-      title: "Your Crop Recommendations",
-      subtitle: "Based on your farm analysis",
-      loading: "Analyzing your farm data...",
-      tabs: {
-        recommendations: "Recommendations",
-        weather: "Weather Insights",
-        precautions: "Precautions",
-      },
-      recommendations: {
-        title: "Recommended Crops",
-        subtitle: "Best crops for your current conditions",
-        crops: [
-          {
-            name: "Tomato",
-            yield: "15-20 tons/hectare",
-            profit: "₹80,000-₹1,20,000/hectare",
-            season: "Rabi Season",
-            suitability: 95,
-            reasons: [
-              "High soil fertility matches tomato requirements",
-              "Previous crop rotation supports tomato growth",
-              "Current weather conditions favorable",
-            ],
-          },
-          {
-            name: "Onion",
-            yield: "25-30 tons/hectare",
-            profit: "₹60,000-₹90,000/hectare",
-            season: "Rabi Season",
-            suitability: 88,
-            reasons: ["Good market demand", "Suitable for your soil type", "Low water requirement matches your area"],
-          },
-          {
-            name: "Wheat",
-            yield: "4-5 tons/hectare",
-            profit: "₹40,000-₹60,000/hectare",
-            season: "Rabi Season",
-            suitability: 82,
-            reasons: ["Traditional crop for your region", "Stable market prices", "Good for soil health improvement"],
-          },
-        ],
-      },
-      weather: {
-        title: "Weather Forecast",
-        subtitle: "Next 15 days outlook",
-        temperature: "22-28°C",
-        rainfall: "Light to moderate",
-        humidity: "65-75%",
-        conditions: "Favorable for planting",
-      },
-      precautions: {
-        title: "Important Precautions",
-        items: [
-          {
-            type: "warning",
-            title: "Pest Management",
-            description: "Monitor for early blight in tomatoes. Apply preventive fungicide spray.",
-          },
-          {
-            type: "info",
-            title: "Irrigation Schedule",
-            description: "Water every 3-4 days initially, then adjust based on plant growth.",
-          },
-          {
-            type: "success",
-            title: "Soil Preparation",
-            description: "Your soil fertility is good. Add organic compost for better results.",
-          },
-        ],
-      },
-      buttons: {
-        newAnalysis: "New Analysis",
-        backHome: "Back to Home",
-        downloadReport: "Download Report",
-      },
-    },
-    telugu: {
-      title: "మీ పంట సిఫార్సులు",
-      subtitle: "మీ వ్యవసాయ విశ్లేషణ ఆధారంగా",
-      loading: "మీ వ్యవసాయ డేటాను విశ్లేషిస్తున్నాము...",
-      tabs: {
-        recommendations: "సిఫార్సులు",
-        weather: "వాతావరణ సమాచారం",
-        precautions: "జాగ్రత్తలు",
-      },
-      recommendations: {
-        title: "సిఫార్సు చేయబడిన పంటలు",
-        subtitle: "మీ ప్రస్తుత పరిస్థితులకు అనువైన పంటలు",
-        crops: [
-          {
-            name: "టమాటో",
-            yield: "15-20 టన్నులు/హెక్టార్",
-            profit: "₹80,000-₹1,20,000/హెక్టార్",
-            season: "రబీ సీజన్",
-            suitability: 95,
-            reasons: [
-              "అధిక మట్టి సారవంతత టమాటో అవసరాలకు సరిపోతుంది",
-              "మునుపటి పంట మార్పిడి టమాటో పెరుగుదలకు మద్దతు ఇస్తుంది",
-              "ప్రస్తుత వాతావరణ పరిస్థితులు అనుకూలంగా ఉన్నాయి",
-            ],
-          },
-          {
-            name: "ఉల్లిపాయ",
-            yield: "25-30 టన్నులు/హెక్టార్",
-            profit: "₹60,000-₹90,000/హెక్టార్",
-            season: "రబీ సీజన్",
-            suitability: 88,
-            reasons: ["మంచి మారెట్ డిమాండ్", "మీ మట్టి రకానికి అనుకూలం", "తక్కువ నీటి అవసరం మీ ప్రాంతానికి సరిపోతుంది"],
-          },
-          {
-            name: "గోధుమ",
-            yield: "4-5 టన్నులు/హెక్టార్",
-            profit: "₹40,000-₹60,000/హెక్టార్",
-            season: "రబీ సీజన్",
-            suitability: 82,
-            reasons: ["మీ ప్రాంతానికి సాంప్రదాయ పంట", "స్థిరమైన మారెట్ ధరలు", "మట్టి ఆరోగ్య మెరుగుదలకు మంచిది"],
-          },
-        ],
-      },
-      weather: {
-        title: "వాతావరణ అంచనా",
-        subtitle: "తదుపరి 15 రోజుల దృక్పథం",
-        temperature: "22-28°C",
-        rainfall: "తేలికపాటి నుండి మధ్యస్థ",
-        humidity: "65-75%",
-        conditions: "నాటడానికి అనుకూలం",
-      },
-      precautions: {
-        title: "ముఖ్యమైన జాగ్రత్తలు",
-        items: [
-          {
-            type: "warning",
-            title: "కీట నిర్వహణ",
-            description: "టమాటోలలో ప్రారంభ వాడిపోవడాన్ని పర్యవేక్షించండి. నివారణ ఫంగిసైడ్ స్ప్రే వేయండి.",
-          },
-          {
-            type: "info",
-            title: "నీటిపారుదల షెడ్యూల్",
-            description: "మొదట్లో 3-4 రోజులకు ఒకసారి నీరు, తర్వాత మొక్కల పెరుగుదల ఆధారంగా సర్దుబాటు చేయండి.",
-          },
-          {
-            type: "success",
-            title: "మట్టి తయారీ",
-            description: "మీ మట్టి సారవంతత మంచిది. మెరుగైన ఫలితాల కోసం సేంద్రీయ కంపోస్ట్ జోడించండి.",
-          },
-        ],
-      },
-      buttons: {
-        newAnalysis: "కొత్త విశ్లేషణ",
-        backHome: "హోమ్‌కు తిరిగి",
-        downloadReport: "రిపోర్ట్ డౌన్‌లోడ్",
-      },
-    },
-  }
-
-  const currentContent = content[language as keyof typeof content]
-
-  if (loading) {
+  if (searchParams.get("season") === null || searchParams.get("soilFertility") === null) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="text-center space-y-4">
           <div className="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center mx-auto">
             <Sprout className="w-8 h-8 text-primary animate-pulse" />
           </div>
-          <h2 className="text-xl font-semibold text-foreground">{currentContent.loading}</h2>
+          <h2 className="text-xl font-semibold text-foreground">Please provide necessary inputs</h2>
           <Progress value={75} className="w-64 mx-auto" />
         </div>
       </div>
@@ -315,7 +248,6 @@ Report by: Team Agrosphere Smart Crop Advisory System
 
   return (
     <div className="min-h-screen bg-background">
-      {/* Header */}
       <header className="border-b border-border bg-card/50 backdrop-blur-sm">
         <div className="container mx-auto px-4 py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -341,7 +273,6 @@ Report by: Team Agrosphere Smart Crop Advisory System
       </header>
 
       <div className="container mx-auto px-4 py-8">
-        {/* Header */}
         <div className="mb-8">
           <div className="flex items-center justify-between mb-4">
             <div>
@@ -364,7 +295,6 @@ Report by: Team Agrosphere Smart Crop Advisory System
           </div>
         </div>
 
-        {/* Main Content */}
         <Tabs defaultValue="recommendations" className="space-y-6">
           <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="recommendations">{currentContent.tabs.recommendations}</TabsTrigger>
@@ -562,7 +492,6 @@ Report by: Team Agrosphere Smart Crop Advisory System
           </TabsContent>
         </Tabs>
 
-        {/* Action Buttons */}
         <div className="flex flex-col sm:flex-row gap-4 justify-center mt-12">
           <Button size="lg" asChild>
             <Link href="/advisory">{currentContent.buttons.newAnalysis}</Link>
