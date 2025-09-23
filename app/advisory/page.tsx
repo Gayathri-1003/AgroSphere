@@ -97,21 +97,25 @@ export default function AdvisoryPage() {
 
   const handleNext = () => {
     if (currentStep === 1) {
-      if (imageAnalyzing) {
-        setImageError(
-          formData.language === "telugu" ? currentContent.step1.imageAnalyzing : currentContent.step1.imageAnalyzing,
-        )
-        return
+      if (formData.fieldImage) {
+        // Block while analyzing or when result hasn't been set yet
+        if (imageAnalyzing || imageIsFieldAuto === "") {
+          setImageError(
+            formData.language === "telugu" ? currentContent.step1.imageAnalyzing : currentContent.step1.imageAnalyzing,
+          )
+          return
+        }
+        // If auto-detection says it's not a field image, block and show the message
+        if (imageIsFieldAuto !== "yes") {
+          setImageError(
+            formData.language === "telugu"
+              ? currentContent.step1.imageAutoNotField
+              : currentContent.step1.imageAutoNotField,
+          )
+          return
+        }
       }
-      if (formData.fieldImage && imageIsFieldAuto !== "yes") {
-        setImageError(
-          formData.language === "telugu"
-            ? currentContent.step1.imageAutoNotField
-            : currentContent.step1.imageAutoNotField,
-        )
-        return
-      }
-      // Note: If no image uploaded, allow proceeding without error
+      // If no image is uploaded, allow proceeding
     }
     if (currentStep < 4) {
       setCurrentStep(currentStep + 1)
